@@ -122,6 +122,68 @@ cargo run --release -- \
 
 Leader values from `slot_metadata` override the Fee reward inference. The ledger does not identify the client implementation or whether BAM was used, so those fields require external labels.
 
+## Validator metadata enrichment
+
+The ledger exposes the leader identity but not its validator client. The enrichment script joins three sources:
+
+1. Solana `getVoteAccounts` maps the leader identity to a vote account.
+2. Jito Validator History supplies the epoch-specific client ID and binary version.
+3. `config/validator-client-ids.csv`, mirrored from the Solana Foundation registry, resolves the numeric client ID to names such as `Agave BAM`, `HarmonicAgave`, and `Frankendancer`.
+
+```bash
+.venv/bin/python scripts/enrich_validator_metadata.py \
+  output/test/slots.csv \
+  --transactions-csv output/test/transactions.csv \
+  --output-dir output/test
+```
+
+The script creates:
+
+- `validator_metadata.csv`: One row per leader/epoch, including vote account, client ID, client name, version, source, and warnings
+- `slots_enriched.csv`: Slot rows with the validator metadata attached
+- `transactions_enriched.csv`: Transaction rows with the validator metadata attached
+- `slot_metadata.csv`: A minimal file that can be passed back to the Rust analyzer
+
+The script caches the current `getVoteAccounts` response and each Jito Validator History response. To cross-check current BAM connectivity, save the current Kobe validator snapshot and pass it explicitly:
+
+```bash
+curl --fail --location \
+  --output output/test/kobe-validators-current.json \
+  https://kobe.mainnet.jito.network/api/v1/validators
+
+.venv/bin/python scripts/enrich_validator_metadata.py \
+  output/test/slots.csv \
+  --transactions-csv output/test/transactions.csv \
+  --kobe-validators-json output/test/kobe-validators-current.json \
+  --output-dir output/test
+```
+
+`running_bam_current` and `bam_connection_rate_current` describe the time at which the Kobe snapshot was downloaded, not the historical block epoch.
+
+The identity-to-vote mapping also comes from the current bank. Old Faithful does not include account updates, so an identity rotation between the analyzed epoch and the enrichment run can make this join incorrect. Keep `validator_metadata.csv` with the analysis and inspect its `warning` column.
+
+The generated `bam_cohort` treats official client IDs 6 (`Agave BAM`) and 12 (`FireBAM`) as BAM-family clients. This is useful for a first comparison, but it does not prove that a particular BAM node, plugin, or transaction builder sequenced every transaction in a block.
+
+## BAM cohort comparison
+
+Compare non-vote transaction placement after enrichment:
+
+```bash
+.venv/bin/python scripts/analyze_client_ticks.py \
+  output/test/transactions_enriched.csv \
+  --group-by client_type \
+  --summary output/test/client-tick-summary.csv \
+  --output output/test/client-tick-distribution.png
+
+.venv/bin/python scripts/analyze_client_ticks.py \
+  output/test/transactions_enriched.csv \
+  --group-by bam_cohort \
+  --summary output/test/bam-vs-non-bam-tick-summary.csv \
+  --output output/test/bam-vs-non-bam-tick-distribution.png
+```
+
+Each block is normalized to total weight 1 before client-group averaging. This prevents client groups with more blocks or higher-throughput blocks from dominating the distribution. By default, groups with at least two distinct leaders share the primary y-axis. Lower-support groups remain in the summary and are rendered as small-sample panels with independent y-axes; change the threshold with `--min-leaders`. The plotted intervals are descriptive only: consecutive leader slots and repeated slots from the same validator are not independent samples.
+
 ## Plot
 
 ```bash
@@ -171,7 +233,7 @@ Regular historical transactions do not contain `target_slot`, so this mode autom
 cargo fmt --check
 cargo test
 cargo clippy --all-targets -- -D warnings
-.venv/bin/python -m py_compile scripts/plot_ticks.py
+.venv/bin/python -m py_compile scripts/*.py
 ```
 
 ## Integrity checks

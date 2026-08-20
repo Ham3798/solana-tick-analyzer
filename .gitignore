@@ -1,0 +1,6 @@
+/target/
+/output/
+/.venv/
+*.png
+__pycache__/
+*.pyc

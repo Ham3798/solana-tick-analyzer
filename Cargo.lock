@@ -6407,6 +6407,7 @@ dependencies = [
  "futures-util",
  "jetstreamer-firehose",
  "serde",
+ "serde_json",
  "solana-reward-info",
  "tokio",
 ]

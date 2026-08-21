@@ -104,6 +104,20 @@ The analyzer creates three files under `--output-dir`:
 - `entries.csv`: Raw entry order, transaction index range, tick boundary, and `num_hashes`
 - `slots.csv`: Block/entry/transaction count validation and warnings
 
+To label transactions whose fee payer and invoked program match a snapshot of BAM's
+public MPP enrollment config, pass the downloaded JSON explicitly:
+
+```bash
+cargo run --release -- \
+  --slot 300000000 \
+  --mpp-config output/test/mpp-config.json \
+  --output-dir output/test
+```
+
+The resulting `mpp_config_match` is an enrollment-pattern match. It does not prove that
+the transaction entered through the Plugin TPU; use BAM's signature-specific MPP
+transaction endpoint when ingress proof is required.
+
 The leader identity is initially inferred from the block's `RewardType::Fee` recipient. If a more accurate leader schedule or client-type label is available, provide a CSV in the following format:
 
 ```csv

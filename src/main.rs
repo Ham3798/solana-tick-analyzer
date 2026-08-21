@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs::{self, File},
     ops::Range,
     path::{Path, PathBuf},
@@ -52,6 +52,11 @@ struct Cli {
     /// Values here take precedence over leader inference from the block Fee reward.
     #[arg(long)]
     slot_metadata: Option<PathBuf>,
+
+    /// Optional BAM MPP config JSON. Matching fee-payer/program pairs are labeled in
+    /// transactions.csv; this identifies enrollment-compatible transactions, not ingress.
+    #[arg(long)]
+    mpp_config: Option<PathBuf>,
 }
 
 impl Cli {
@@ -98,6 +103,51 @@ fn load_slot_metadata(path: Option<&Path>) -> Result<HashMap<u64, SlotMetadataRe
     Ok(result)
 }
 
+#[derive(Debug, Default, Deserialize)]
+struct MppConfigFile {
+    #[serde(default)]
+    programs: Vec<MppProgramConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MppProgramConfig {
+    program_id: String,
+    #[serde(default)]
+    signers: Vec<String>,
+}
+
+fn load_mpp_enrollments(path: Option<&Path>) -> Result<HashMap<String, String>> {
+    let Some(path) = path else {
+        return Ok(HashMap::new());
+    };
+
+    let file = File::open(path)
+        .with_context(|| format!("failed to open MPP config {}", path.display()))?;
+    let config: MppConfigFile = serde_json::from_reader(file)
+        .with_context(|| format!("invalid MPP config JSON {}", path.display()))?;
+    let mut signer_to_program = HashMap::new();
+    for program in config.programs {
+        let program_id = program.program_id.trim();
+        if program_id.is_empty() {
+            bail!("MPP config contains an empty program_id")
+        }
+        for signer in program.signers {
+            let signer = signer.trim();
+            if signer.is_empty() {
+                continue;
+            }
+            if let Some(existing) =
+                signer_to_program.insert(signer.to_owned(), program_id.to_owned())
+            {
+                bail!(
+                    "MPP signer {signer} is enrolled for multiple programs: {existing}, {program_id}"
+                )
+            }
+        }
+    }
+    Ok(signer_to_program)
+}
+
 #[derive(Debug)]
 struct TransactionRecord {
     tx_index: usize,
@@ -112,10 +162,47 @@ struct TransactionRecord {
     transaction_id: Option<u64>,
     target_slot: Option<u64>,
     sent_timestamp_ms: Option<u64>,
+    fee_payer: String,
+    signer_count: u8,
+    program_ids: Vec<String>,
 }
 
 impl From<TransactionData> for TransactionRecord {
     fn from(value: TransactionData) -> Self {
+        let message = &value.transaction.message;
+        let fee_payer = message
+            .static_account_keys()
+            .first()
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        let signer_count = message.header().num_required_signatures;
+        let account_keys: Vec<String> = message
+            .static_account_keys()
+            .iter()
+            .chain(
+                value
+                    .transaction_status_meta
+                    .loaded_addresses
+                    .writable
+                    .iter(),
+            )
+            .chain(
+                value
+                    .transaction_status_meta
+                    .loaded_addresses
+                    .readonly
+                    .iter(),
+            )
+            .map(ToString::to_string)
+            .collect();
+        let program_ids: Vec<String> = message
+            .instructions()
+            .iter()
+            .filter_map(|instruction| account_keys.get(usize::from(instruction.program_id_index)))
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
         let probe = parse_probe_memo(value.transaction_status_meta.log_messages.as_deref());
         let success = value.transaction_status_meta.status.is_ok();
         let error = value
@@ -139,6 +226,9 @@ impl From<TransactionData> for TransactionRecord {
             transaction_id: probe.map(|probe| probe.transaction_id),
             target_slot: probe.map(|probe| probe.target_slot),
             sent_timestamp_ms: probe.map(|probe| probe.sent_timestamp_ms),
+            fee_payer,
+            signer_count,
+            program_ids,
         }
     }
 }
@@ -199,6 +289,11 @@ struct TransactionCsvRow {
     target_slot: Option<u64>,
     slot_delay: Option<i64>,
     sent_timestamp_ms: Option<u64>,
+    fee_payer: String,
+    signer_count: u8,
+    program_ids: String,
+    mpp_config_match: bool,
+    mpp_program_id: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -250,6 +345,7 @@ struct Analyzer {
     entry_writer: Mutex<csv::Writer<File>>,
     slot_writer: Mutex<csv::Writer<File>>,
     slot_metadata: HashMap<u64, SlotMetadataRecord>,
+    mpp_signer_to_program: HashMap<String, String>,
     expected_ticks_per_slot: usize,
 }
 
@@ -257,6 +353,7 @@ impl Analyzer {
     fn new(
         output_dir: &Path,
         slot_metadata: HashMap<u64, SlotMetadataRecord>,
+        mpp_signer_to_program: HashMap<String, String>,
         expected_ticks_per_slot: usize,
     ) -> Result<Self> {
         fs::create_dir_all(output_dir)
@@ -270,6 +367,7 @@ impl Analyzer {
             entry_writer: Mutex::new(csv::Writer::from_path(output_dir.join("entries.csv"))?),
             slot_writer: Mutex::new(csv::Writer::from_path(output_dir.join("slots.csv"))?),
             slot_metadata,
+            mpp_signer_to_program,
             expected_ticks_per_slot,
         })
     }
@@ -470,6 +568,12 @@ impl Analyzer {
                     .target_slot
                     .map(|target| i128::from(slot) - i128::from(target))
                     .and_then(|delay| i64::try_from(delay).ok());
+                let mpp_program_id = self
+                    .mpp_signer_to_program
+                    .get(&transaction.fee_payer)
+                    .filter(|program_id| transaction.program_ids.contains(program_id))
+                    .cloned()
+                    .unwrap_or_default();
 
                 writer.serialize(TransactionCsvRow {
                     slot,
@@ -492,6 +596,11 @@ impl Analyzer {
                     target_slot: transaction.target_slot,
                     slot_delay,
                     sent_timestamp_ms: transaction.sent_timestamp_ms,
+                    fee_payer: transaction.fee_payer,
+                    signer_count: transaction.signer_count,
+                    program_ids: transaction.program_ids.join("|"),
+                    mpp_config_match: !mpp_program_id.is_empty(),
+                    mpp_program_id,
                 })?;
             }
         }
@@ -637,9 +746,11 @@ async fn main() -> Result<()> {
     }
 
     let slot_metadata = load_slot_metadata(cli.slot_metadata.as_deref())?;
+    let mpp_signer_to_program = load_mpp_enrollments(cli.mpp_config.as_deref())?;
     let analyzer = Arc::new(Analyzer::new(
         &cli.output_dir,
         slot_metadata,
+        mpp_signer_to_program,
         cli.expected_ticks_per_slot,
     )?);
 

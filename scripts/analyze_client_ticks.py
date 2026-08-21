@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import math
 import statistics
 from collections import Counter, defaultdict
@@ -19,6 +20,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output", type=Path, default=Path("client-tick-distribution.png"))
     parser.add_argument("--summary", type=Path, default=Path("client-tick-summary.csv"))
     parser.add_argument("--group-by", default="client_type")
+    parser.add_argument(
+        "--group-labels",
+        type=Path,
+        help=(
+            "optional JSON object mapping group keys to display labels; "
+            "summary CSV keys remain unchanged"
+        ),
+    )
     parser.add_argument("--ticks-per-slot", type=int, default=64)
     parser.add_argument("--include-votes", action="store_true")
     parser.add_argument("--successful-only", action="store_true")
@@ -35,6 +44,27 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--title")
     return parser.parse_args()
+
+
+def load_group_labels(path: Path | None) -> dict[str, str]:
+    if path is None:
+        return {}
+    with path.open(encoding="utf-8") as handle:
+        raw = json.load(handle)
+    if not isinstance(raw, dict) or not all(
+        isinstance(key, str) and isinstance(value, str)
+        for key, value in raw.items()
+    ):
+        raise SystemExit("--group-labels must contain a JSON object of string labels")
+    return {key: value.strip() for key, value in raw.items() if value.strip()}
+
+
+def display_group(group: str, group_labels: dict[str, str]) -> str:
+    if group in group_labels:
+        return group_labels[group]
+    if group_labels and len(group) > 20:
+        return f"{group[:8]}…{group[-6:]}"
+    return group
 
 
 def truthy(value: str) -> bool:
@@ -190,6 +220,7 @@ def plot(
     args: argparse.Namespace,
     summaries: list[dict[str, object]],
     plot_data: dict[str, dict[str, object]],
+    group_labels: dict[str, str],
 ) -> None:
     groups = [str(row["client_group"]) for row in summaries]
     shared_groups = [
@@ -247,7 +278,10 @@ def plot(
         mean = data["mean"]
         se = data["se"]
         color = group_colors[group]
-        label = f"{group} ({data['blocks']} blocks, {data['leaders']} leaders)"
+        label = (
+            f"{display_group(group, group_labels)} "
+            f"({data['blocks']} blocks, {data['leaders']} leaders)"
+        )
         density_axis.plot(ticks, mean, color=color, linewidth=1.8, label=label)
         lower = [max(0.0, value - 1.96 * error) for value, error in zip(mean, se)]
         upper = [value + 1.96 * error for value, error in zip(mean, se)]
@@ -270,7 +304,8 @@ def plot(
         axis.plot(ticks, mean, color=color, linewidth=1.6)
         axis.fill_between(ticks, lower, upper, color=color, alpha=0.12)
         axis.set_title(
-            f"{group}\n{data['blocks']} blocks, {data['leaders']} leaders",
+            f"{display_group(group, group_labels)}\n"
+            f"{data['blocks']} blocks, {data['leaders']} leaders",
             fontsize=10,
         )
         axis.set_xlabel("Tick")
@@ -321,11 +356,12 @@ def main() -> None:
         raise SystemExit("--min-blocks must be positive")
     if args.min_leaders <= 0:
         raise SystemExit("--min-leaders must be positive")
+    group_labels = load_group_labels(args.group_labels)
     blocks, leaders = load_blocks(args)
     summaries, plot_data = summarize(args, blocks, leaders)
     write_summary(args.summary, summaries)
     print(f"Wrote {args.summary}")
-    plot(args, summaries, plot_data)
+    plot(args, summaries, plot_data, group_labels)
 
 
 if __name__ == "__main__":

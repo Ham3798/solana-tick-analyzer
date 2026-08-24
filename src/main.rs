@@ -57,6 +57,11 @@ struct Cli {
     /// transactions.csv; this identifies enrollment-compatible transactions, not ingress.
     #[arg(long)]
     mpp_config: Option<PathBuf>,
+
+    /// Write only successful transactions that satisfy every locally reproducible MPP
+    /// packet check. This is still not proof that the transaction entered through PTPU.
+    #[arg(long, requires = "mpp_config")]
+    successful_mpp_updates_only: bool,
 }
 
 impl Cli {
@@ -106,46 +111,131 @@ fn load_slot_metadata(path: Option<&Path>) -> Result<HashMap<u64, SlotMetadataRe
 #[derive(Debug, Default, Deserialize)]
 struct MppConfigFile {
     #[serde(default)]
+    minimum_maker_lamports: u64,
+    #[serde(default)]
     programs: Vec<MppProgramConfig>,
 }
 
-#[derive(Debug, Deserialize)]
-struct MppProgramConfig {
-    program_id: String,
-    #[serde(default)]
-    signers: Vec<String>,
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum MppUpdateMode {
+    SingleMarket,
+    MultiMarket,
 }
 
-fn load_mpp_enrollments(path: Option<&Path>) -> Result<HashMap<String, String>> {
+#[derive(Clone, Debug, Deserialize)]
+struct MppSeqnoConfig {
+    offset: usize,
+    length: usize,
+    #[serde(default)]
+    negative_indexed: bool,
+    #[serde(default)]
+    xor_mask: u64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct MppMarketConfig {
+    market_id: String,
+    account_key_filter: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct MppProgramConfig {
+    program_id: String,
+    update_mode: MppUpdateMode,
+    seqno_memcmp: MppSeqnoConfig,
+    #[serde(default)]
+    signers: Vec<String>,
+    #[serde(default)]
+    markets: Vec<MppMarketConfig>,
+}
+
+#[derive(Clone, Debug)]
+struct MppEnrollment {
+    program_id: String,
+    update_mode: MppUpdateMode,
+    seqno: MppSeqnoConfig,
+    market_by_filter: HashMap<String, String>,
+    minimum_compute_unit_price_micro_lamports: u64,
+}
+
+#[derive(Debug, Default)]
+struct MppEnrollments {
+    by_signer: HashMap<String, MppEnrollment>,
+}
+
+fn load_mpp_enrollments(path: Option<&Path>) -> Result<MppEnrollments> {
     let Some(path) = path else {
-        return Ok(HashMap::new());
+        return Ok(MppEnrollments::default());
     };
 
     let file = File::open(path)
         .with_context(|| format!("failed to open MPP config {}", path.display()))?;
     let config: MppConfigFile = serde_json::from_reader(file)
         .with_context(|| format!("invalid MPP config JSON {}", path.display()))?;
-    let mut signer_to_program = HashMap::new();
+    let minimum_compute_unit_price_micro_lamports = config
+        .minimum_maker_lamports
+        .checked_mul(1_000_000)
+        .ok_or_else(|| anyhow!("MPP minimum_maker_lamports overflows micro-lamports"))?;
+    let mut by_signer = HashMap::new();
     for program in config.programs {
         let program_id = program.program_id.trim();
         if program_id.is_empty() {
             bail!("MPP config contains an empty program_id")
         }
+        if program.seqno_memcmp.length != 8 {
+            bail!(
+                "MPP program {program_id} has unsupported seqno length {}; expected 8",
+                program.seqno_memcmp.length
+            )
+        }
+        let mut market_by_filter = HashMap::new();
+        for market in &program.markets {
+            let market_id = market.market_id.trim();
+            let account_key_filter = market.account_key_filter.trim();
+            if market_id.is_empty() || account_key_filter.is_empty() {
+                bail!("MPP program {program_id} contains an empty market identifier")
+            }
+            if market_by_filter
+                .insert(account_key_filter.to_owned(), market_id.to_owned())
+                .is_some()
+            {
+                bail!(
+                    "MPP program {program_id} contains duplicate market filter {account_key_filter}"
+                )
+            }
+        }
+        if market_by_filter.is_empty() {
+            bail!("MPP program {program_id} contains no markets")
+        }
+        let enrollment = MppEnrollment {
+            program_id: program_id.to_owned(),
+            update_mode: program.update_mode,
+            seqno: program.seqno_memcmp,
+            market_by_filter,
+            minimum_compute_unit_price_micro_lamports,
+        };
         for signer in program.signers {
             let signer = signer.trim();
             if signer.is_empty() {
                 continue;
             }
-            if let Some(existing) =
-                signer_to_program.insert(signer.to_owned(), program_id.to_owned())
-            {
+            if let Some(existing) = by_signer.insert(signer.to_owned(), enrollment.clone()) {
                 bail!(
-                    "MPP signer {signer} is enrolled for multiple programs: {existing}, {program_id}"
+                    "MPP signer {signer} is enrolled for multiple programs: {}, {program_id}",
+                    existing.program_id
                 )
             }
         }
     }
-    Ok(signer_to_program)
+    Ok(MppEnrollments { by_signer })
+}
+
+#[derive(Debug)]
+struct TopLevelInstructionRecord {
+    program_id: String,
+    account_indexes: Vec<u8>,
+    data: Vec<u8>,
 }
 
 #[derive(Debug)]
@@ -165,6 +255,9 @@ struct TransactionRecord {
     fee_payer: String,
     signer_count: u8,
     program_ids: Vec<String>,
+    account_keys: Vec<String>,
+    account_writable: Vec<bool>,
+    instructions: Vec<TopLevelInstructionRecord>,
 }
 
 impl From<TransactionData> for TransactionRecord {
@@ -195,11 +288,25 @@ impl From<TransactionData> for TransactionRecord {
             )
             .map(ToString::to_string)
             .collect();
-        let program_ids: Vec<String> = message
+        let account_writable = (0..account_keys.len())
+            .map(|index| message.is_maybe_writable(index, None))
+            .collect();
+        let instructions: Vec<TopLevelInstructionRecord> = message
             .instructions()
             .iter()
-            .filter_map(|instruction| account_keys.get(usize::from(instruction.program_id_index)))
-            .cloned()
+            .filter_map(|instruction| {
+                account_keys
+                    .get(usize::from(instruction.program_id_index))
+                    .map(|program_id| TopLevelInstructionRecord {
+                        program_id: program_id.clone(),
+                        account_indexes: instruction.accounts.clone(),
+                        data: instruction.data.clone(),
+                    })
+            })
+            .collect();
+        let program_ids: Vec<String> = instructions
+            .iter()
+            .map(|instruction| instruction.program_id.clone())
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
@@ -229,7 +336,155 @@ impl From<TransactionData> for TransactionRecord {
             fee_payer,
             signer_count,
             program_ids,
+            account_keys,
+            account_writable,
+            instructions,
         }
+    }
+}
+
+const COMPUTE_BUDGET_PROGRAM_ID: &str = "ComputeBudget111111111111111111111111111111";
+const SYSTEM_PROGRAM_ID: &str = "11111111111111111111111111111111";
+
+#[derive(Debug, Default)]
+struct MppValidation {
+    config_match: bool,
+    program_id: String,
+    single_signer_match: bool,
+    allowed_programs_match: bool,
+    signer_account_match: bool,
+    market_match: bool,
+    market_ids: Vec<String>,
+    seqno_match: bool,
+    sequence_number: Option<u64>,
+    compute_unit_price_micro_lamports: Option<u64>,
+    compute_unit_price_match: bool,
+    canonical_update_match: bool,
+    successful_update_candidate: bool,
+}
+
+fn extract_seqno(data: &[u8], config: &MppSeqnoConfig) -> Option<u64> {
+    if config.length != 8 {
+        return None;
+    }
+    let start = if config.negative_indexed {
+        data.len().checked_sub(config.offset)?
+    } else {
+        config.offset
+    };
+    let bytes: [u8; 8] = data.get(start..start.checked_add(8)?)?.try_into().ok()?;
+    Some(u64::from_le_bytes(bytes) ^ config.xor_mask)
+}
+
+fn compute_unit_price_micro_lamports(transaction: &TransactionRecord) -> Option<u64> {
+    transaction
+        .instructions
+        .iter()
+        .filter(|instruction| instruction.program_id == COMPUTE_BUDGET_PROGRAM_ID)
+        .filter_map(|instruction| {
+            let bytes: [u8; 8] = instruction.data.get(1..9)?.try_into().ok()?;
+            (instruction.data.first() == Some(&3)).then(|| u64::from_le_bytes(bytes))
+        })
+        .next_back()
+}
+
+fn validate_mpp_transaction(
+    transaction: &TransactionRecord,
+    enrollments: &MppEnrollments,
+) -> MppValidation {
+    let Some(enrollment) = enrollments.by_signer.get(&transaction.fee_payer) else {
+        return MppValidation::default();
+    };
+    let enrolled_instructions: Vec<&TopLevelInstructionRecord> = transaction
+        .instructions
+        .iter()
+        .filter(|instruction| instruction.program_id == enrollment.program_id)
+        .collect();
+    if enrolled_instructions.is_empty() {
+        return MppValidation::default();
+    }
+
+    let config_match = true;
+    let single_signer_match = transaction.signer_count == 1;
+    let allowed_programs_match = transaction.program_ids.iter().all(|program_id| {
+        program_id == &enrollment.program_id
+            || program_id == COMPUTE_BUDGET_PROGRAM_ID
+            || program_id == SYSTEM_PROGRAM_ID
+    });
+    let signer_account_match = enrolled_instructions
+        .iter()
+        .all(|instruction| instruction.account_indexes.contains(&0));
+
+    let enrolled_instruction_accounts: HashSet<usize> = enrolled_instructions
+        .iter()
+        .flat_map(|instruction| instruction.account_indexes.iter())
+        .map(|index| usize::from(*index))
+        .collect();
+    let writable_nonpayer_indexes: Vec<usize> = transaction
+        .account_writable
+        .iter()
+        .enumerate()
+        .filter_map(|(index, writable)| (*writable && index != 0).then_some(index))
+        .collect();
+    let all_writes_are_enrolled_markets = !writable_nonpayer_indexes.is_empty()
+        && writable_nonpayer_indexes.iter().all(|index| {
+            transaction
+                .account_keys
+                .get(*index)
+                .is_some_and(|key| enrollment.market_by_filter.contains_key(key))
+                && enrolled_instruction_accounts.contains(index)
+        });
+    let mut market_ids: Vec<String> = writable_nonpayer_indexes
+        .iter()
+        .filter_map(|index| transaction.account_keys.get(*index))
+        .filter_map(|key| enrollment.market_by_filter.get(key))
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    market_ids.sort();
+    let market_count_match = match enrollment.update_mode {
+        MppUpdateMode::SingleMarket => market_ids.len() == 1,
+        MppUpdateMode::MultiMarket => !market_ids.is_empty(),
+    };
+    let market_match = all_writes_are_enrolled_markets && market_count_match;
+
+    let sequence_numbers: Vec<Option<u64>> = enrolled_instructions
+        .iter()
+        .map(|instruction| extract_seqno(&instruction.data, &enrollment.seqno))
+        .collect();
+    let sequence_number = sequence_numbers.first().copied().flatten();
+    let seqno_match = sequence_number.is_some()
+        && sequence_numbers
+            .iter()
+            .all(|candidate| *candidate == sequence_number);
+
+    let compute_unit_price_micro_lamports = compute_unit_price_micro_lamports(transaction);
+    let compute_unit_price_match = enrollment.minimum_compute_unit_price_micro_lamports == 0
+        || compute_unit_price_micro_lamports
+            .is_some_and(|price| price >= enrollment.minimum_compute_unit_price_micro_lamports);
+    let canonical_update_match = config_match
+        && single_signer_match
+        && allowed_programs_match
+        && signer_account_match
+        && market_match
+        && seqno_match
+        && compute_unit_price_match;
+
+    MppValidation {
+        config_match,
+        program_id: enrollment.program_id.clone(),
+        single_signer_match,
+        allowed_programs_match,
+        signer_account_match,
+        market_match,
+        market_ids,
+        seqno_match,
+        sequence_number,
+        compute_unit_price_micro_lamports,
+        compute_unit_price_match,
+        canonical_update_match,
+        successful_update_candidate: canonical_update_match && transaction.success,
     }
 }
 
@@ -294,6 +549,17 @@ struct TransactionCsvRow {
     program_ids: String,
     mpp_config_match: bool,
     mpp_program_id: String,
+    mpp_single_signer_match: bool,
+    mpp_allowed_programs_match: bool,
+    mpp_signer_account_match: bool,
+    mpp_market_match: bool,
+    mpp_market_ids: String,
+    mpp_seqno_match: bool,
+    mpp_sequence_number: Option<u64>,
+    mpp_compute_unit_price_micro_lamports: Option<u64>,
+    mpp_compute_unit_price_match: bool,
+    mpp_canonical_update_match: bool,
+    mpp_successful_update_candidate: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -345,7 +611,8 @@ struct Analyzer {
     entry_writer: Mutex<csv::Writer<File>>,
     slot_writer: Mutex<csv::Writer<File>>,
     slot_metadata: HashMap<u64, SlotMetadataRecord>,
-    mpp_signer_to_program: HashMap<String, String>,
+    mpp_enrollments: MppEnrollments,
+    successful_mpp_updates_only: bool,
     expected_ticks_per_slot: usize,
 }
 
@@ -353,7 +620,8 @@ impl Analyzer {
     fn new(
         output_dir: &Path,
         slot_metadata: HashMap<u64, SlotMetadataRecord>,
-        mpp_signer_to_program: HashMap<String, String>,
+        mpp_enrollments: MppEnrollments,
+        successful_mpp_updates_only: bool,
         expected_ticks_per_slot: usize,
     ) -> Result<Self> {
         fs::create_dir_all(output_dir)
@@ -367,7 +635,8 @@ impl Analyzer {
             entry_writer: Mutex::new(csv::Writer::from_path(output_dir.join("entries.csv"))?),
             slot_writer: Mutex::new(csv::Writer::from_path(output_dir.join("slots.csv"))?),
             slot_metadata,
-            mpp_signer_to_program,
+            mpp_enrollments,
+            successful_mpp_updates_only,
             expected_ticks_per_slot,
         })
     }
@@ -568,12 +837,10 @@ impl Analyzer {
                     .target_slot
                     .map(|target| i128::from(slot) - i128::from(target))
                     .and_then(|delay| i64::try_from(delay).ok());
-                let mpp_program_id = self
-                    .mpp_signer_to_program
-                    .get(&transaction.fee_payer)
-                    .filter(|program_id| transaction.program_ids.contains(program_id))
-                    .cloned()
-                    .unwrap_or_default();
+                let mpp = validate_mpp_transaction(&transaction, &self.mpp_enrollments);
+                if self.successful_mpp_updates_only && !mpp.successful_update_candidate {
+                    continue;
+                }
 
                 writer.serialize(TransactionCsvRow {
                     slot,
@@ -599,8 +866,19 @@ impl Analyzer {
                     fee_payer: transaction.fee_payer,
                     signer_count: transaction.signer_count,
                     program_ids: transaction.program_ids.join("|"),
-                    mpp_config_match: !mpp_program_id.is_empty(),
-                    mpp_program_id,
+                    mpp_config_match: mpp.config_match,
+                    mpp_program_id: mpp.program_id,
+                    mpp_single_signer_match: mpp.single_signer_match,
+                    mpp_allowed_programs_match: mpp.allowed_programs_match,
+                    mpp_signer_account_match: mpp.signer_account_match,
+                    mpp_market_match: mpp.market_match,
+                    mpp_market_ids: mpp.market_ids.join("|"),
+                    mpp_seqno_match: mpp.seqno_match,
+                    mpp_sequence_number: mpp.sequence_number,
+                    mpp_compute_unit_price_micro_lamports: mpp.compute_unit_price_micro_lamports,
+                    mpp_compute_unit_price_match: mpp.compute_unit_price_match,
+                    mpp_canonical_update_match: mpp.canonical_update_match,
+                    mpp_successful_update_candidate: mpp.successful_update_candidate,
                 })?;
             }
         }
@@ -746,11 +1024,12 @@ async fn main() -> Result<()> {
     }
 
     let slot_metadata = load_slot_metadata(cli.slot_metadata.as_deref())?;
-    let mpp_signer_to_program = load_mpp_enrollments(cli.mpp_config.as_deref())?;
+    let mpp_enrollments = load_mpp_enrollments(cli.mpp_config.as_deref())?;
     let analyzer = Arc::new(Analyzer::new(
         &cli.output_dir,
         slot_metadata,
-        mpp_signer_to_program,
+        mpp_enrollments,
+        cli.successful_mpp_updates_only,
         cli.expected_ticks_per_slot,
     )?);
 
@@ -880,5 +1159,112 @@ mod tests {
                 sent_timestamp_ms: 1_700_000_000_123,
             })
         );
+    }
+
+    #[test]
+    fn extracts_negative_indexed_xored_seqno() {
+        let expected = 123_456_789_u64;
+        let xor_mask = 0x55aa_aa55_55aa_aa55;
+        let mut data = vec![9, 8, 7, 6];
+        data.extend_from_slice(&(expected ^ xor_mask).to_le_bytes());
+        assert_eq!(
+            extract_seqno(
+                &data,
+                &MppSeqnoConfig {
+                    offset: 8,
+                    length: 8,
+                    negative_indexed: true,
+                    xor_mask,
+                }
+            ),
+            Some(expected)
+        );
+    }
+
+    #[test]
+    fn validates_successful_canonical_mpp_update() {
+        let signer = "Signer111111111111111111111111111111111".to_owned();
+        let market = "Market111111111111111111111111111111111".to_owned();
+        let program = "Program11111111111111111111111111111111".to_owned();
+        let sequence_number = 77_u64;
+        let mut update_data = vec![42];
+        update_data.extend_from_slice(&sequence_number.to_le_bytes());
+        let mut price_data = vec![3];
+        price_data.extend_from_slice(&1_000_000_u64.to_le_bytes());
+        let mut transaction = TransactionRecord {
+            tx_index: 0,
+            signature: String::new(),
+            message_hash: String::new(),
+            is_vote: false,
+            success: true,
+            error: String::new(),
+            fee: 0,
+            compute_units: None,
+            cost_units: None,
+            transaction_id: None,
+            target_slot: None,
+            sent_timestamp_ms: None,
+            fee_payer: signer.clone(),
+            signer_count: 1,
+            program_ids: vec![COMPUTE_BUDGET_PROGRAM_ID.to_owned(), program.clone()],
+            account_keys: vec![
+                signer.clone(),
+                market.clone(),
+                COMPUTE_BUDGET_PROGRAM_ID.to_owned(),
+                program.clone(),
+            ],
+            account_writable: vec![true, true, false, false],
+            instructions: vec![
+                TopLevelInstructionRecord {
+                    program_id: program.clone(),
+                    account_indexes: vec![1, 0],
+                    data: update_data,
+                },
+                TopLevelInstructionRecord {
+                    program_id: COMPUTE_BUDGET_PROGRAM_ID.to_owned(),
+                    account_indexes: vec![],
+                    data: price_data,
+                },
+            ],
+        };
+        let enrollment = MppEnrollment {
+            program_id: program.clone(),
+            update_mode: MppUpdateMode::SingleMarket,
+            seqno: MppSeqnoConfig {
+                offset: 1,
+                length: 8,
+                negative_indexed: false,
+                xor_mask: 0,
+            },
+            market_by_filter: HashMap::from([(market.clone(), market.clone())]),
+            minimum_compute_unit_price_micro_lamports: 1_000_000,
+        };
+        let enrollments = MppEnrollments {
+            by_signer: HashMap::from([(signer, enrollment)]),
+        };
+
+        let validation = validate_mpp_transaction(&transaction, &enrollments);
+        assert!(validation.canonical_update_match);
+        assert!(validation.successful_update_candidate);
+        assert_eq!(validation.market_ids, vec![market]);
+        assert_eq!(validation.sequence_number, Some(sequence_number));
+        assert_eq!(
+            validation.compute_unit_price_micro_lamports,
+            Some(1_000_000)
+        );
+
+        transaction.success = false;
+        let validation = validate_mpp_transaction(&transaction, &enrollments);
+        assert!(validation.canonical_update_match);
+        assert!(!validation.successful_update_candidate);
+
+        transaction.success = true;
+        transaction
+            .account_keys
+            .push("UnenrolledWritable1111111111111111111111111".to_owned());
+        transaction.account_writable.push(true);
+        let validation = validate_mpp_transaction(&transaction, &enrollments);
+        assert!(!validation.market_match);
+        assert!(!validation.canonical_update_match);
     }
 }

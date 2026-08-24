@@ -118,6 +118,25 @@ The resulting `mpp_config_match` is an enrollment-pattern match. It does not pro
 the transaction entered through the Plugin TPU; use BAM's signature-specific MPP
 transaction endpoint when ingress proof is required.
 
+To retain only successful transactions that pass the locally reproducible MPP packet
+checks, add `--successful-mpp-updates-only`:
+
+```bash
+cargo run --release -- \
+  --slot 300000000 \
+  --mpp-config output/test/mpp-config.json \
+  --successful-mpp-updates-only \
+  --output-dir output/test-mpp-updates
+```
+
+The stricter check requires exactly one signer, the enrolled fee payer and program,
+only the enrolled program plus Compute Budget/System instructions, enrolled writable
+market accounts, a valid sequence number at the configured offset, the configured
+minimum compute-unit price, and successful execution. The CSV exposes each check in
+separate `mpp_*_match` columns. These are canonical update candidates, not cryptographic
+proof that BAM received or scheduled the packets; the public config is also a current
+snapshot rather than historical state.
+
 The leader identity is initially inferred from the block's `RewardType::Fee` recipient. If a more accurate leader schedule or client-type label is available, provide a CSV in the following format:
 
 ```csv
@@ -197,6 +216,19 @@ Compare non-vote transaction placement after enrichment:
 ```
 
 Each block is normalized to total weight 1 before client-group averaging. This prevents client groups with more blocks or higher-throughput blocks from dominating the distribution. By default, groups with at least two distinct leaders share the primary y-axis. Lower-support groups remain in the summary and are rendered as small-sample panels with independent y-axes; change the threshold with `--min-leaders`. The plotted intervals are descriptive only: consecutive leader slots and repeated slots from the same validator are not independent samples.
+
+The comparison script accepts multiple transaction CSV files and combines them. This
+is useful when a large replay is split into independent ranges:
+
+```bash
+.venv/bin/python scripts/analyze_client_ticks.py \
+  output/mpp-parts/part-*/transactions.csv \
+  --group-by mpp_program_id \
+  --group-labels output/mpp-program-labels.json \
+  --title "Successful canonical MPP update candidates by PropAMM" \
+  --summary output/mpp-update-tick-summary.csv \
+  --output output/mpp-update-tick-distribution.png
+```
 
 ## Plot
 

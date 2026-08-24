@@ -16,7 +16,12 @@ import matplotlib.pyplot as plt
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("transactions_csv", type=Path)
+    parser.add_argument(
+        "transactions_csv",
+        type=Path,
+        nargs="+",
+        help="one or more transaction CSV files to combine",
+    )
     parser.add_argument("--output", type=Path, default=Path("client-tick-distribution.png"))
     parser.add_argument("--summary", type=Path, default=Path("client-tick-summary.csv"))
     parser.add_argument("--group-by", default="client_type")
@@ -82,42 +87,44 @@ def load_blocks(
     )
     leaders: dict[str, set[str]] = defaultdict(set)
 
-    with args.transactions_csv.open(newline="", encoding="utf-8") as handle:
-        reader = csv.DictReader(handle)
-        required = {
-            "slot",
-            "leader_identity",
-            "tick_in_slot",
-            "is_vote",
-            "success",
-            args.group_by,
-        }
-        missing = required.difference(reader.fieldnames or [])
-        if missing:
-            raise SystemExit(
-                f"CSV is missing columns: {', '.join(sorted(missing))}"
-            )
+    for transactions_csv in args.transactions_csv:
+        with transactions_csv.open(newline="", encoding="utf-8") as handle:
+            reader = csv.DictReader(handle)
+            required = {
+                "slot",
+                "leader_identity",
+                "tick_in_slot",
+                "is_vote",
+                "success",
+                args.group_by,
+            }
+            missing = required.difference(reader.fieldnames or [])
+            if missing:
+                raise SystemExit(
+                    f"{transactions_csv} is missing columns: "
+                    f"{', '.join(sorted(missing))}"
+                )
 
-        for row in reader:
-            if not row["tick_in_slot"]:
-                continue
-            if not args.include_votes and truthy(row["is_vote"]):
-                continue
-            if args.successful_only and not truthy(row["success"]):
-                continue
-
-            group = row[args.group_by].strip()
-            if not group:
-                if not args.include_unclassified:
+            for row in reader:
+                if not row["tick_in_slot"]:
                     continue
-                group = "Unclassified"
+                if not args.include_votes and truthy(row["is_vote"]):
+                    continue
+                if args.successful_only and not truthy(row["success"]):
+                    continue
 
-            tick = int(row["tick_in_slot"])
-            if not 0 <= tick < args.ticks_per_slot:
-                continue
-            slot = int(row["slot"])
-            blocks[group][slot][tick] += 1
-            leaders[group].add(row["leader_identity"])
+                group = row[args.group_by].strip()
+                if not group:
+                    if not args.include_unclassified:
+                        continue
+                    group = "Unclassified"
+
+                tick = int(row["tick_in_slot"])
+                if not 0 <= tick < args.ticks_per_slot:
+                    continue
+                slot = int(row["slot"])
+                blocks[group][slot][tick] += 1
+                leaders[group].add(row["leader_identity"])
 
     if not blocks:
         raise SystemExit("No matching transaction rows found")

@@ -1,0 +1,13 @@
+{
+  "captured_at": "2026-08-23T04:46:03.498998+00:00",
+  "counts": {
+    "bam_validators": 383,
+    "cluster_nodes": 3731,
+    "mpp_programs": 17
+  },
+  "sources": {
+    "bam_validators": "https://explorer.bam.dev/api/v1/validators",
+    "cluster_nodes": "Solana JSON-RPC getClusterNodes",
+    "mpp_config": "http://fra.mainnet.bam.jito.wtf:9090/api/v1/mpp/config"
+  }
+}

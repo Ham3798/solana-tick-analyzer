@@ -1,5 +1,8 @@
 # Solana historical tick analyzer
 
+The reproducible BAM/MPP scheduling analysis bundle built on this analyzer is available at
+[`research/bam-deterministic-execution-audit/`](research/bam-deterministic-execution-audit/).
+
 Replays Old Faithful historical CAR archives through Jetstreamer and analyzes the PoH tick interval in which each transaction was recorded for every slot.
 
 The analyzer uses the same tick definition as `anza-xyz/tpu-tools/rate-latency-tool`:

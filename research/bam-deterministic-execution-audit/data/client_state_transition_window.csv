@@ -1,0 +1,9 @@
+client,program,same_slot_pairs,gap_ticks_p50,gap_ticks_p95,gap_ms_p50_nominal,gap_ms_p95_nominal
+AgaveBam,Scorch,5288,1.0,6.0,5.47,32.81
+FireBAM,Scorch,72,2.0,6.45,10.94,35.27
+JitoLabs,Scorch,3528,3.0,17.0,16.41,92.97
+Rakurai,Scorch,352,4.0,17.45,21.88,95.43
+HarmonicFrankendancer,Scorch,63,1.0,18.9,5.47,103.36
+HarmonicAgave,Scorch,774,2.0,20.0,10.94,109.38
+Frankendancer,Scorch,576,4.0,25.0,21.88,136.72
+Firedancer,Scorch,456,5.0,25.0,27.34,136.72

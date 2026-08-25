@@ -1,0 +1,22 @@
+report.md
+report.html
+scripts/__pycache__/
+
+# Superseded price and state-freshness experiments kept only in the local workspace.
+data/binance-solusdt-bookticker-recent-10m.csv
+data/client_mid_price_budget.csv
+data/state_freshness_summary.csv
+figures/fig07_external_price_exposure.png
+figures/fig07_mid_price_budget.png
+figures/fig07_state_freshness.png
+scripts/analyze_mid_price_budget.py
+scripts/build_bam_report_html_from_markdown.py
+scripts/collect_binance_book_ticker.mjs
+scripts/validate_bam_update_stream_report.py
+
+# The repository-wide ignore covers PNGs; these are the selected reproducible figures.
+!figures/fig01_many_solana_clocks.png
+!figures/fig05_client_scheduler_fingerprints.png
+!figures/fig05_market_slot_tick_profiles.png
+!figures/fig06_client_update_regularity.png
+!figures/fig07_state_transition_window.png

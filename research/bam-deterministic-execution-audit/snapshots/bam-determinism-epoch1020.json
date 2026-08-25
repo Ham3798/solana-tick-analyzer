@@ -1,0 +1,24 @@
+{
+  "design": "Twelve 600-slot windows sampled every 35,000 slots across finalized epoch 1020, after the 350ms target-slot activation",
+  "activation_slot": 440640000,
+  "activation_time_utc": "2026-08-21T07:45:42Z",
+  "programs": {
+    "BisonFi": "BiSoNHVpsVZW2F7rx2eQ59yQwKxzU5NvBcmKshCSUypi",
+    "Scorch": "ojh19ojaKduoJZuaJADhcVGp4xt1TcdAvZmpVsCorch",
+    "Tessera": "TessVdML9pBGgG9yGks7o4HewRaXVAMuoVj4x83GLQH"
+  },
+  "windows": [
+    {"id": "w01", "start_slot": 440645000, "end_slot": 440645599},
+    {"id": "w02", "start_slot": 440680000, "end_slot": 440680599},
+    {"id": "w03", "start_slot": 440715000, "end_slot": 440715599},
+    {"id": "w04", "start_slot": 440750000, "end_slot": 440750599},
+    {"id": "w05", "start_slot": 440785000, "end_slot": 440785599},
+    {"id": "w06", "start_slot": 440820000, "end_slot": 440820599},
+    {"id": "w07", "start_slot": 440855000, "end_slot": 440855599},
+    {"id": "w08", "start_slot": 440890000, "end_slot": 440890599},
+    {"id": "w09", "start_slot": 440925000, "end_slot": 440925599},
+    {"id": "w10", "start_slot": 440960000, "end_slot": 440960599},
+    {"id": "w11", "start_slot": 440995000, "end_slot": 440995599},
+    {"id": "w12", "start_slot": 441030000, "end_slot": 441030599}
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "title": "BAM/MPP scheduling analysis bundle",
+  "base_repository": "https://github.com/Ham3798/solana-tick-analyzer.git",
+  "base_commit": "1a9257974b764a46de9656d35174b6d7d48cf648",
+  "historical_observer_base": "047200c",
+  "epoch": 1020,
+  "sampled_slots": 7200,
+  "sampling_windows": 12,
+  "programs": ["BisonFi", "Scorch", "Tessera"],
+  "mpp_config_eligible_updates": 254818,
+  "paired_swaps": 74302,
+  "scorch_same_slot_pairs": 11109,
+  "claim_boundary": "Recorded PoH position and public snapshots do not prove packet arrival time, PTPU ingress, BAM validator health, the complete ordered stream, Prop AMM spread, or fill quality."
+}

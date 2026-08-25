@@ -1,0 +1,7 @@
+program,environment,paired_swaps,state_age_p50,state_age_p95,state_age_p99,within_8_ticks_share,within_16_ticks_share,same_slot_share
+BisonFi,stable_bam,15448,7.0,26.0,33.0,0.63963,0.852343,0.956564
+BisonFi,stable_other,33555,6.0,28.0,42.0,0.606676,0.826166,0.910535
+Scorch,stable_bam,5398,1.0,6.0,8.0,0.991849,0.998147,0.999074
+Scorch,stable_other,7600,4.0,23.0,34.0,0.727763,0.896447,0.906053
+Tessera,stable_bam,3527,4.0,71.0,166.48,0.686703,0.775163,0.868727
+Tessera,stable_other,8774,6.0,37.0,64.0,0.588899,0.777411,0.882038

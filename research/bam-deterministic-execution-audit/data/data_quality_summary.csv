@@ -1,0 +1,7 @@
+check,passed,value,expected,severity_if_failed,interpretation
+expected_slot_coverage,True,7200,7200,critical,Every preregistered slot must be present.
+unique_slot_grain,True,0,0,critical,Duplicate slots would overweight a replay segment.
+ledger_integrity_warnings,True,0,0,critical,"Entries, transaction counts, and 64 tick boundaries must match the block."
+duplicate_program_signature_labels,True,0,0,high,"A transaction may invoke multiple tracked programs, but may appear only once per program."
+tick_domain,True,0,0,critical,Reconstructed intra-slot ticks must remain in the Solana 0-63 domain.
+stable_snapshot_label_coverage,True,0.998333,>=0.95,medium,Primary inference excludes validators whose BAM membership changed between snapshots.

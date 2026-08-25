@@ -1,0 +1,19 @@
+{
+  "sampled_slots": 7200,
+  "independent_windows": 12,
+  "span_hours": 39.28722222222222,
+  "leader_windows": 1788,
+  "unique_leaders": 375,
+  "stable_bam_slots": 2340,
+  "stable_other_slots": 4848,
+  "snapshot_unstable_slots": 0,
+  "skipped_slots": 12,
+  "programs": [
+    "BisonFi",
+    "Tessera",
+    "Scorch"
+  ],
+  "bootstrap_draws": 2000,
+  "min_window_transactions": 20,
+  "label_warning": "BAM list membership is a public snapshot proxy, not historical proof that BAM scheduling was enabled for a slot."
+}

@@ -1,0 +1,2 @@
+sampled_config_eligible_transactions,successful_transaction_queries,public_mpp_evidence_found,evidence_rate_among_successful_queries,ptpu_received,ptpu_rate_among_successful_queries,unique_batches,batch_duration_observations,batch_duration_p50_ms,batch_duration_min_ms,batch_duration_max_ms,warning
+420,394,305,0.7741116751269036,305,0.7741116751269036,301,279,15.526913,2.399655,46.699333,batch duration is not the interval between consecutive batch starts

@@ -1,0 +1,50 @@
+{
+  "status": "PASS",
+  "date": "2026-10-07",
+  "environment": {
+    "python": "3.13",
+    "numpy": "2.4.1",
+    "matplotlib": "3.10.8"
+  },
+  "isolated_directory": true,
+  "fresh_virtual_environment": true,
+  "command": "python scripts/reproduce.py",
+  "numerical": {
+    "status": "PASS",
+    "absolute_numeric_tolerance": 1e-09,
+    "missing_values": "must match exactly",
+    "booleans": "must match exactly",
+    "hashed_inputs_and_references": 8,
+    "tables": [
+      {
+        "table": "coactivity_summary.csv",
+        "rows": 68,
+        "fields": 15,
+        "cells_checked": 1020
+      },
+      {
+        "table": "tick_summary.csv",
+        "rows": 68,
+        "fields": 21,
+        "cells_checked": 1428
+      },
+      {
+        "table": "client_cost_percentiles.csv",
+        "rows": 36,
+        "fields": 22,
+        "cells_checked": 792
+      }
+    ],
+    "total_cells_checked": 3240,
+    "boundary": "Verifies reference numerical reproduction; upstream raw transfer and update classification are not rerun."
+  },
+  "figures": {
+    "status": "PASS",
+    "rendered_figures": 6,
+    "main_figures": 4,
+    "case_costs_match_recomputed_native_bbo": true,
+    "case_signed_sell_n": 26,
+    "no_measured_intrablock_ticks": true
+  },
+  "scope": "Classified input to numerical tables and figures; raw ledger reclassification not rerun."
+}

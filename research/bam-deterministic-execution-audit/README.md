@@ -64,3 +64,7 @@ target/release/solana-tick-analyzer \
 - 그림 7은 Scorch의 같은 슬롯 업데이트→다음 스왑 간격을 350ms÷64틱의 명목 시간으로 환산한 값이다.
 - 이 값은 최종 원장의 PoH 기록 위치에서 계산한 비교치이며 실제 벽시계 지연시간이나 Prop AMM 호가 스프레드가 아니다.
 - `scripts/analyze_state_transition_window.py`는 커밋된 간격 집계표에서 그림 7을 다시 생성한다.
+
+## Chapter 2: numerical and figure reproduction
+
+[Chapter 2 standalone bundle](chapter2/README.md) includes compact classified inputs, native Binance BBO, numerical validation, and four main figures. Run `chapter2/scripts/reproduce.py` after installing its pinned Python requirements.

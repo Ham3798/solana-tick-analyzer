@@ -1,0 +1,201 @@
+{
+  "format_version": 1,
+  "boundary": "Reproduces numerical tables from compact classified invocation inputs; not raw-chain reclassification, state replay, or proof of actual quote writes.",
+  "sources": [
+    {
+      "file": "data/ordering_swaps.csv.gz",
+      "sha256": "684798dcfda26a065d1b47d27f39137118e881a3a718e5b7108c157858536874",
+      "rows": 53416,
+      "columns": [
+        "cohort",
+        "window",
+        "program",
+        "signature",
+        "slot",
+        "transaction_index",
+        "parent_instruction_index",
+        "inner_instruction_index",
+        "tick",
+        "client",
+        "leader",
+        "scope_certainty",
+        "market_scope",
+        "same_slot_relation",
+        "leader_run_relation",
+        "same_slot_update_calls",
+        "leader_run_update_calls",
+        "prior_update_signature",
+        "prior_update_slot",
+        "prior_update_tick"
+      ],
+      "source": "output/chapter2/final/ordering/swap_order_links.csv.gz",
+      "source_sha256": "99eff2d1e160a4beb12928c915bd7422dd20a3301db59a593e29d520feb9e722",
+      "description": "Verified SOL/USDC invocation-level association inputs, broad_signed policy; relation and prior-update links are upstream classifications, not independently reclassified in this compact bundle. Carryover, same-tick and gaps are recomputed."
+    },
+    {
+      "file": "data/execution_swaps.csv.gz",
+      "sha256": "26701f0c1ab07c1c518881b448f30d0529b178523f74d7d3452e459bfc7ece73",
+      "rows": 13035,
+      "columns": [
+        "invocation_id",
+        "signature",
+        "slot",
+        "transaction_index",
+        "program",
+        "program_id",
+        "client",
+        "leader",
+        "block_time",
+        "sol_amount",
+        "execution_price_usdc_per_sol",
+        "taker_direction",
+        "direction_basis"
+      ],
+      "source": "output/chapter2/final/economics/tidy_joined.csv.gz",
+      "source_sha256": "a9b9016bb53a6486bebb753df1599173db24e80f5a8ef083d01e80fb61a0370c",
+      "description": "Verified economic legs before BBO join. Prices, direction and quantities are upstream raw-transfer decoder outputs; all BBO joins and costs are recomputed."
+    },
+    {
+      "file": "data/blocks.csv.gz",
+      "sha256": "64f8701cdae6f5d79ab2332121bc2a64dad2bb7dc3fb7942d529f6d6ecde7d54",
+      "rows": 6400,
+      "columns": [
+        "slot",
+        "block_time",
+        "client",
+        "leader",
+        "slot_transaction_count"
+      ],
+      "source": "output/chapter2/final/economics/block_metadata.csv",
+      "source_sha256": "86fc0b24967ceff57a7598ced91ccd71b92da0188d5483f3fcc3737ee64b2b27",
+      "description": "Captured block metadata plus transaction counts from live analysis/order/block_positions.csv; no quote availability result retained."
+    },
+    {
+      "file": "data/native_bbo.csv.gz",
+      "sha256": "f8c780406ef2aebe1df22c7966ae3749f626bf0e801c74188e9ee399629b06d7",
+      "rows": 14451,
+      "columns": [
+        "exchange",
+        "symbol",
+        "timestamp",
+        "local_timestamp",
+        "bid_price",
+        "ask_price",
+        "bid_amount",
+        "ask_amount",
+        "update_id"
+      ],
+      "source": "output/chapter2/live/2026-10-07-matched-6400-01/binance_SOLUSDC_book_ticker.csv",
+      "source_sha256": "447f18dcdf8717282b177d06dc7a9d1ae85ba48e0901ffbe1134ef9318f37d41",
+      "description": "Complete original Binance SOLUSDC WSS bookTicker receipts; exchange timestamp blank, local_timestamp is receipt UTC microseconds."
+    },
+    {
+      "file": "data/tick_positions.csv",
+      "sha256": "f9f02bd1a83f6299df4350777e7a202dad9cee026eb4cb14067e3eaa3466791a",
+      "rows": 4992,
+      "columns": [
+        "program",
+        "client",
+        "event_kind",
+        "tick",
+        "invocation_n",
+        "tick_count"
+      ],
+      "source": "output/chapter2/final/figures/appendix02_verified_tick_positions.csv",
+      "source_sha256": "8806fe78f2fb040c1e9d9afbcab08d4280af13d08f4adac73071a8bda03083b2",
+      "description": "Deduplicated historical invocation histogram; CDF is recomputed. Aggregated input cannot reproduce underlying raw instruction classification."
+    },
+    {
+      "file": "expected/coactivity_summary.csv",
+      "sha256": "8bf46b8b9caa6727159ff702b27aaa54724e3dcb8a645425844cdbf73a2acc4b",
+      "rows": 68,
+      "columns": [
+        "cohort",
+        "program",
+        "client",
+        "policy",
+        "universe",
+        "unit",
+        "swap_n",
+        "scope_unresolved_n",
+        "no_update_n",
+        "following_only_n",
+        "preceding_exists_n",
+        "same_position_unresolved_n",
+        "coactive_swap_n",
+        "preceding_in_coactive_pct",
+        "shared_state_proxy"
+      ],
+      "source": "output/chapter2/final/ordering/coactivity_summary.csv",
+      "source_sha256": "e90265f93a136b618dfb53807092238452ac08ee0ec737a14233dc1c20ecf348",
+      "description": "Frozen complete numerical reference table for independent field-by-field comparison."
+    },
+    {
+      "file": "expected/tick_summary.csv",
+      "sha256": "f81d90e98d575c25b82781bd4c9a49aecba846c2156134259898e458048489eb",
+      "rows": 68,
+      "columns": [
+        "cohort",
+        "program",
+        "client",
+        "policy",
+        "universe",
+        "swap_n",
+        "gap_known_n",
+        "scope_unresolved_n",
+        "left_censored_known_scope_n",
+        "same_slot_gap_known_n",
+        "same_slot_gap_p50",
+        "same_slot_gap_p90",
+        "same_slot_gap_p95",
+        "same_slot_gap_p99",
+        "same_tick_pct",
+        "carryover_pct",
+        "gap_p50",
+        "gap_p90",
+        "gap_p95",
+        "gap_p99",
+        "shared_state_proxy"
+      ],
+      "source": "output/chapter2/final/ordering/tick_summary.csv",
+      "source_sha256": "913d03cf989a0b36998c44d2333c2f520f63778ad9499b1a5168f57158dd705e",
+      "description": "Frozen complete numerical reference table for independent field-by-field comparison."
+    },
+    {
+      "file": "expected/client_cost_percentiles.csv",
+      "sha256": "4ac78a3abaa60612f5d8034ca97540e93c9c6d4143332e21699d577ed499c4f0",
+      "rows": 36,
+      "columns": [
+        "scenario",
+        "program",
+        "client",
+        "verified_sol_usdc_legs",
+        "quote_covered",
+        "signed_n",
+        "unknown_side_n",
+        "signed_blocks",
+        "signed_leaders",
+        "captured_blocks",
+        "quote_available_blocks",
+        "captured_leaders",
+        "buy_n",
+        "sell_n",
+        "p50_bps",
+        "p90_bps",
+        "p95_bps",
+        "p99_bps",
+        "mean_bps",
+        "positive_cost_share",
+        "median_sol_size",
+        "total_sol"
+      ],
+      "source": "output/chapter2/final/economics/client_cost_percentiles.csv",
+      "source_sha256": "3bef26c566dc327e0eb3144555d62e1bc3ea11a6f152007aa236fd0329fe9064",
+      "description": "Frozen complete primary cost reference for every observed client and all three programs, including zero-sample rows."
+    }
+  ],
+  "additional_transaction_count_source": {
+    "source": "output/chapter2/live/2026-10-07-matched-6400-01/analysis/order/block_positions.csv",
+    "sha256": "2f27c117af079a67a26c26134ff5318064ceadda5a3aa8942f6350c165224e95"
+  }
+}
